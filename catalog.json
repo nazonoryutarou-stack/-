@@ -9,7 +9,10 @@
     "url": "https://www.nkaal.com/video-and-audio-materials/films/english-subtitled-films",
     "source": "NK Archives and Library",
     "kind": "work",
-    "rights": "未確認"
+    "rights": "未確認",
+    "youtube": "jN0nfIV-ygk",
+    "watchSource": "Young Pioneer Tours の映画紹介",
+    "subtitle": "英語字幕（紹介元の記載）"
   },
   {
     "id": "pulgasari",
@@ -33,7 +36,10 @@
     "url": "https://sites.google.com/view/northnkaal/video-and-audio-materials/films/korean-only-films/korean-only-films-page-1",
     "source": "NK Archives and Library",
     "kind": "work",
-    "rights": "未確認"
+    "rights": "未確認",
+    "youtube": "UVnXAuaFY_s",
+    "watchSource": "Monash University Korean Studies Research Hub",
+    "subtitle": "英語字幕（紹介元の記載）"
   },
   {
     "id": "blood",
@@ -262,5 +268,32 @@
     "source": "NK Archives and Library",
     "kind": "collection",
     "rights": "未確認"
+  },
+  {
+    "id": "wolmi",
+    "title": "月尾島",
+    "original": "월미도 / Wolmi Island",
+    "category": "映画",
+    "year": 1982,
+    "description": "朝鮮戦争を題材とする劇映画。",
+    "url": "https://www.youngpioneertours.com/five-north-korean-films-you-must-see/",
+    "source": "Young Pioneer Tours",
+    "kind": "work",
+    "rights": "未確認",
+    "youtube": "-lqOmcPHheQ",
+    "watchSource": "Young Pioneer Tours の映画紹介",
+    "subtitle": "英語字幕（紹介元の記載）"
+  },
+  {
+    "id": "yale",
+    "title": "イェール大学・北朝鮮映画研究ガイド",
+    "original": "Korean Studies: NK Films",
+    "category": "映画",
+    "year": null,
+    "description": "作品目録、公開動画のプレイリスト、大学所蔵情報への案内。",
+    "url": "https://guides.library.yale.edu/c.php?g=296323&p=8230712",
+    "source": "Yale University Library",
+    "kind": "reference",
+    "rights": "リンク先で確認"
   }
 ]
