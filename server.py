@@ -77,7 +77,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path=urllib.parse.urlsplit(self.path).path
         try:
-            if path=='/api/version': return self.reply({'version':'0.7'})
+            if path=='/api/version': return self.reply({'version':'0.8'})
             if path=='/api/tone.wav': return self.reply(tone(),'audio/wav')
             if path.startswith('/api/probe/'):
                 urls=SOURCES.get(path.split('/')[-1]);
