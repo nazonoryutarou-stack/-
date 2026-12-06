@@ -19,3 +19,6 @@ bash ~/chollima/start.sh
 
 美術参考: https://www.eyemagazine.com/review/article/party-people
 映画資料: https://guides.library.yale.edu/c.php?g=296323&p=8230712
+
+## v0.7
+映像優先の全画面上映、横画面最適化、館内上映作品を既定で表示。プルガサリを公開プレーヤーで登録。配信元で再生できるかは未確認。動画ファイルの保存・再配信は行わない。

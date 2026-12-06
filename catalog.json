@@ -20,11 +20,21 @@
     "original": "불가사리 / Bulgasari",
     "category": "映画",
     "year": 1985,
-    "description": "怪獣映画。",
-    "url": "https://sites.google.com/view/northnkaal/video-and-audio-materials/films/korean-only-films/korean-only-films-page-1",
-    "source": "NK Archives and Library",
+    "description": "北朝鮮の特撮怪獣映画。東宝の特撮スタッフも参加。約95分。",
+    "url": "https://www.youngpioneertours.com/pulgasari/",
+    "source": "Young Pioneer Tours",
     "kind": "work",
-    "rights": "個別確認必要"
+    "rights": "公開プレーヤー利用・個別権利未確認",
+    "youtube": "eCKSR0JArUQ",
+    "watchSource": "Young Pioneer Tours の作品紹介 / Lee University 授業資料",
+    "subtitle": "英語字幕版（紹介元記載）",
+    "editions": [
+      {
+        "id": "MHV-UOdBek0",
+        "label": "別公開版（4K表記・字幕未確認）",
+        "source": "YouTube公開動画（投稿者による4K表記）"
+      }
+    ]
   },
   {
     "id": "hong",
