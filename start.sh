@@ -14,5 +14,5 @@ sleep 1
 nohup python server.py > server.log 2>&1 </dev/null &
 echo $! > server.pid
 sleep 1
-python -c "import urllib.request,json;assert json.load(urllib.request.urlopen('http://127.0.0.1:18765/api/version',timeout=3))['version']=='0.8'" || { echo '起動失敗: server.log を確認'; exit 1; }
-termux-open-url "$URL?v=8" || echo "$URL?v=8"
+python -c "import urllib.request,json;assert json.load(urllib.request.urlopen('http://127.0.0.1:18765/api/version',timeout=3))['version']=='0.9'" || { echo '起動失敗: server.log を確認'; exit 1; }
+termux-open-url "$URL?v=9" || echo "$URL?v=9"

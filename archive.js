@@ -4,7 +4,8 @@
  const cinema=el('cinema');let screening=null, edition=0;
  const variants=r=>[...(r.youtube?[{type:'youtube',id:r.youtube,label:r.subtitle||'字幕情報なし',source:r.watchSource}]:[]),...(r.editions||[]),...(r.dailymotion?[{type:'dailymotion',id:r.dailymotion,label:'公開元字幕（言語・可否はプレーヤーで確認）',source:'Dailymotion'}]:[]),...(r.media?[{type:'media',url:r.media,label:'公開動画',source:r.source}]:[])].filter(v=>v.type==='media'?/^https:\/\/[^\s]+$/i.test(v.url||''):v.type==='dailymotion'?/^x[a-z0-9]+$/i.test(v.id||''):/^[A-Za-z0-9_-]{11}$/.test(v.id||''));
  let filmHls=null;
- function clearFrame(){if(filmHls){filmHls.destroy();filmHls=null}const video=el('cinemaFrame').querySelector('video');if(video){video.pause();video.removeAttribute('src');video.load()}el('cinemaFrame').replaceChildren()}
+ let ytPlayer=null,ytGeneration=0;
+ function clearFrame(){ytGeneration++;if(ytPlayer){try{ytPlayer.destroy()}catch{}ytPlayer=null}if(filmHls){filmHls.destroy();filmHls=null}const video=el('cinemaFrame').querySelector('video');if(video){video.pause();video.removeAttribute('src');video.load()}el('cinemaFrame').replaceChildren()}
  function closeCinema(){if(document.fullscreenElement&&cinema.contains(document.fullscreenElement))document.exitFullscreen().catch(()=>{});clearFrame();if(cinema.open)cinema.close();screening=null}
  el('cinemaClose').onclick=closeCinema;
  cinema.addEventListener('close',()=>{clearFrame();screening=null});
@@ -22,13 +23,23 @@
    }
    const iframe=document.createElement('iframe');iframe.title=screening.title;iframe.allow='autoplay; encrypted-media; fullscreen; picture-in-picture; web-share';iframe.allowFullscreen=true;iframe.referrerPolicy='strict-origin-when-cross-origin';
    if(type==='dailymotion'){const id=get('dm.player','');el('cinemaSource').href='https://www.dailymotion.com/video/'+v.id;iframe.src=/^[A-Za-z0-9_-]{3,30}$/.test(id)?'https://geo.dailymotion.com/player/'+id+'.html?video='+v.id:'https://www.dailymotion.com/embed/video/'+v.id;if(!id)el('cinemaStatus').textContent+='・旧共有プレーヤー（制限の可能性）'}
-   else{el('cinemaSource').href='https://www.youtube.com/watch?v='+v.id;iframe.src='https://www.youtube-nocookie.com/embed/'+v.id+'?playsinline=1&rel=0&autoplay=1&cc_load_policy=1&cc_lang_pref=ja&hl=ja'}
+   else{el('cinemaSource').href='https://www.youtube.com/watch?v='+v.id;iframe.src='https://www.youtube-nocookie.com/embed/'+v.id+'?playsinline=1&rel=0&autoplay=1&cc_load_policy=1&cc_lang_pref=ja&hl=ja&enablejsapi=1&origin='+encodeURIComponent(location.origin)}
    el('cinemaFrame').append(iframe);
+   if(type==='youtube'){
+     const token=ytGeneration;
+     // Official YouTube IFrame API, loaded only when a video is requested.
+     const connect=()=>{if(token!==ytGeneration||!iframe.isConnected||!window.YT?.Player)return;
+       try{ytPlayer=new YT.Player(iframe,{events:{onReady:()=>{if(token===ytGeneration)el('cinemaStatus').textContent='再生準備完了'},onStateChange:e=>{if(token!==ytGeneration)return;if(e.data===1)el('cinemaStatus').textContent='上映中';if(e.data===0){el('cinemaStatus').textContent='上映終了';if(screening?.episode)markWatched()}},onError:e=>{if(token!==ytGeneration)return;el('cinemaStatus').textContent='YouTube再生エラー '+e.data+'：別の公開版または公開元を確認してください'}}})}catch{}
+     };
+     if(window.YT?.Player)connect();else{const old=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=()=>{if(typeof old==='function')old();connect()};if(!document.getElementById('ytIframeAPI')){const s=document.createElement('script');s.id='ytIframeAPI';s.src='https://www.youtube.com/iframe_api';document.head.append(s)}}
+   }
  }
  el('cinemaRetry').onclick=loadEdition;
  el('cinemaNext').onclick=()=>{if(screening){edition=(edition+1)%variants(screening).length;loadEdition()}};
  el('cinemaFull').onclick=()=>window.chollimaFullscreen(el('cinemaFrame'));
- function watch(r){if(!variants(r).length)return;stop();el('localPlayer').pause();screening=r;edition=0;el('cinemaTitle').textContent=r.title;el('cinemaPrevEp').hidden=!r.episode||r.episode<=1;el('cinemaNextEp').hidden=!r.episode||r.episode>=32;if(!cinema.open)cinema.showModal();loadEdition();}
+ function markWatched(){if(!screening?.episode)return;const watched=get('series.watched',[]);if(!watched.includes(screening.episode))set('series.watched',[...watched,screening.episode]);el('cinemaMark').textContent='視聴済み ✓';window.dispatchEvent(new Event('chollima-watched'))}
+ el('cinemaMark').onclick=markWatched;
+ function watch(r){if(!variants(r).length)return;stop();el('localPlayer').pause();screening=r;edition=0;el('cinemaMark').hidden=!r.episode;el('cinemaMark').textContent=get('series.watched',[]).includes(r.episode)?'視聴済み ✓':'視聴済みにする';el('cinemaTitle').textContent=r.title;el('cinemaPrevEp').hidden=!r.episode||r.episode<=1;el('cinemaNextEp').hidden=!r.episode||r.episode>=32;if(!cinema.open)cinema.showModal();loadEdition();}
  window.chollimaWatch=watch;
  const categories=['すべて','映画','アニメ','音楽','放送記録','記録映画'];
  const favorites=()=>{const a=get('archive.saved',[]);return Array.isArray(a)?a:[]};
@@ -42,7 +53,7 @@
  function drawSaved(){const list=entries.filter(r=>favorites().includes(r.id));el('saved').replaceChildren(...(list.length?list.map(card):[make('p','empty','資料館で「保存」を押すと、ここに表示されます。')]))}
  for(const c of categories){const b=make('button','',c);b.setAttribute('aria-pressed',String(c===filter));b.onclick=()=>{filter=c;for(const x of el('filters').children)x.setAttribute('aria-pressed',String(x.textContent===c));draw()};el('filters').append(b)}
  el('watchOnly').onchange=draw;el('query').oninput=draw;el('sort').onchange=draw;
- fetch('catalog.json?v=8').then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(data=>{entries=data;draw();drawSaved()}).catch(()=>{el('count').textContent='目録の読み込みに失敗しました。再起動してください。'});
+ fetch('catalog.json?v=9').then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(data=>{entries=data;draw();drawSaved()}).catch(()=>{el('count').textContent='目録の読み込みに失敗しました。再起動してください。'});
  const player=el('localPlayer');
  function clearSub(){for(const t of player.querySelectorAll('track'))t.remove();if(subURL)URL.revokeObjectURL(subURL);subURL=null;el('localSub').value='';el('subStatus').textContent=''}
  function closeMedia(){player.pause();player.removeAttribute('src');clearSub();player.load();if(mediaURL)URL.revokeObjectURL(mediaURL);mediaURL=null;player.hidden=true;el('localMedia').value='';el('localName').textContent='ファイル未選択';el('localClose').disabled=true;el('localSub').disabled=true}

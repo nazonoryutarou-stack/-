@@ -1,6 +1,7 @@
 import base64, concurrent.futures, hashlib, hmac, ipaddress, json, os, re, secrets, socket, urllib.request, urllib.parse, urllib.error, wave, math, struct, io
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+import guide
 ROOT=Path(__file__).resolve().parent
 SOURCES={
 'kctv':['https://stream.intchoson.com/kctv/index.m3u8','https://tv.intchoson.com/kctv/main_stream.m3u8','https://live.koryocdn.org/kctv/video.m3u8'],
@@ -77,7 +78,13 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path=urllib.parse.urlsplit(self.path).path
         try:
-            if path=='/api/version': return self.reply({'version':'0.8'})
+            if path=='/api/version': return self.reply({'version':'0.9'})
+            if path=='/api/guide-latest':
+                return self.reply(guide.latest())
+            if path.startswith('/api/guide/'):
+                day=path.rsplit('/',1)[-1]
+                if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day): return self.reply({'error':'日付形式が不正'},status=400)
+                return self.reply(guide.get_record(day))
             if path=='/api/tone.wav': return self.reply(tone(),'audio/wav')
             if path.startswith('/api/probe/'):
                 urls=SOURCES.get(path.split('/')[-1]);
