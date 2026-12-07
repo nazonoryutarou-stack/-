@@ -24,9 +24,24 @@ def executable(env,name,paths=()):
             return str(p)
     return None
 
+def probe_ffmpeg(path):
+    if not path:
+        return False, "ffmpeg not found in PATH"
+    try:
+        p=subprocess.run([path,"-version"],capture_output=True,text=True,
+            encoding="utf-8",errors="replace",timeout=10)
+        if p.returncode:
+            return False, (p.stderr or p.stdout or str(p.returncode)).strip()[-1500:]
+        return True, p.stdout.splitlines()[0] if p.stdout else "OK"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)
+
 def settings():
     whisper=executable("ASR_WHISPER_BIN","whisper-cli",[
         HOME/"whisper.cpp/build/bin/whisper-cli",
+        HOME/"whisper.cpp/build/bin/main",
+        HOME/"whisper.cpp/whisper-cli",
+        HOME/".local/bin/whisper-cli",
         HOME/"whisper.cpp/main"])
     model=Path(os.environ.get("ASR_WHISPER_MODEL",str(HOME/"whisper.cpp/models/ggml-small-q5_1.bin"))).expanduser()
     sense=executable("ASR_SHERPA_BIN","sherpa-onnx-offline",[
@@ -34,8 +49,13 @@ def settings():
         HOME/".local/bin/sherpa-onnx-offline"])
     sm=Path(os.environ.get("ASR_SENSE_MODEL",str(MODEL_DIR/"model.int8.onnx"))).expanduser()
     tok=Path(os.environ.get("ASR_SENSE_TOKENS",str(MODEL_DIR/"tokens.txt"))).expanduser()
+    ffmpeg=shutil.which("ffmpeg")
+    ffmpeg_ready,ffmpeg_detail=probe_ffmpeg(ffmpeg)
     return {
-        "ffmpeg":shutil.which("ffmpeg"),
+        "ffmpeg":ffmpeg if ffmpeg_ready else None,
+        "ffmpeg_path":ffmpeg,
+        "ffmpeg_ready":ffmpeg_ready,
+        "ffmpeg_detail":ffmpeg_detail,
         "whisper":{"bin":whisper,"model":str(model),"ready":bool(whisper and model.is_file())},
         "sensevoice":{"bin":sense,"model":str(sm),"tokens":str(tok),"ready":bool(sense and sm.is_file() and tok.is_file())}
     }

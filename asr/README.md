@@ -36,3 +36,6 @@ SenseVoiceの字幕時刻はチャンク単位の概算。VAD、話者分離、�
 公式仕様:
 - https://github.com/ggml-org/whisper.cpp/tree/master/examples/cli
 - https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html
+
+## Termuxの共有ライブラリ不整合
+FFmpegが `CANNOT LINK EXECUTABLE` となる場合は `pkg upgrade` でパッケージ全体を整合させ、`ffmpeg -version` で確認してください。doctor は実行可否とエラーを報告します。モデル取得スクリプトは必要コマンドが既にあれば apt を実行しません。

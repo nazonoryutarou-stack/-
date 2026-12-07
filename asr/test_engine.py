@@ -1,8 +1,15 @@
 import unittest
-from engine import parse_whisper,parse_sense,stamp,write_results
+from engine import parse_whisper,parse_sense,stamp,write_results,probe_ffmpeg
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile,json
 class TestASR(unittest.TestCase):
+    def test_ffmpeg_link_failure(self):
+        with patch("engine.subprocess.run",return_value=SimpleNamespace(returncode=1,stderr="CANNOT LINK EXECUTABLE",stdout="")):
+            self.assertEqual(probe_ffmpeg("/bin/ffmpeg"),(False,"CANNOT LINK EXECUTABLE"))
+    def test_ffmpeg_missing(self):
+        self.assertFalse(probe_ffmpeg(None)[0])
     def test_whisper(self):
         d={"transcription":[{"offsets":{"from":1000,"to":2500},"text":" テスト "}]}
         self.assertEqual(parse_whisper(d,2),[{"start":1.0,"end":2.0,"text":"テスト"}])
