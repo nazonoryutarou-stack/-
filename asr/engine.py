@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import itertools
+from contextlib import ExitStack
+from resident import ResidentSense, DEFAULT_WORKER
 import json
 import os
 import shutil
@@ -224,6 +226,9 @@ def process_file(source,prefix,args,cfg,backend):
     group_size=args.group if backend=="sensevoice" else 1
     if group_size!=1:
         signature["group"]=group_size
+    if args.resident and backend=="sensevoice":
+        worker=Path(os.environ.get("ASR_SENSE_WORKER",str(DEFAULT_WORKER))).expanduser()
+        signature["resident_worker"]=file_id(worker)
     cp=Path(str(prefix)+".checkpoint.json")
     state={"signature":signature,"chunks":0,"audio_seconds":0,"processing_seconds":0,"segments":[],"complete":False}
     if cp.exists() and not args.restart:
@@ -233,7 +238,8 @@ def process_file(source,prefix,args,cfg,backend):
     if state["complete"]:
         write_results(prefix,state)
         return state
-    with tempfile.TemporaryDirectory(prefix="chollima-asr-") as t:
+    with tempfile.TemporaryDirectory(prefix="chollima-asr-") as t, ExitStack() as stack:
+        worker=None
         offset=0
         stream=enumerate(chunks(source,cfg,args.chunk))
         for _ in range(state["chunks"]):
@@ -246,7 +252,15 @@ def process_file(source,prefix,args,cfg,backend):
             if not group:
                 break
             begin=time.monotonic()
-            results=recognize_group(cfg,backend,args.lang,args.threads,[pcm for _,pcm in group],Path(t))
+            if args.resident and backend=="sensevoice":
+                if worker is None:
+                    worker=stack.enter_context(ResidentSense(cfg,args.lang,args.threads))
+                results=[]
+                for _,pcm in group:
+                    text=worker.recognize(pcm)
+                    results.append([segment(0,len(pcm)/(2*RATE),text)] if clean(text) else [])
+            else:
+                results=recognize_group(cfg,backend,args.lang,args.threads,[pcm for _,pcm in group],Path(t))
             for (i,pcm),rows in zip(group,results):
                 duration=len(pcm)/(RATE*2)
                 for row in rows:
@@ -267,18 +281,23 @@ def process_file(source,prefix,args,cfg,backend):
 def live(source,args,cfg,backend):
     # Experimental: sequential chunks; not synchronized to another media player.
     offset=0
-    with tempfile.TemporaryDirectory(prefix="chollima-asr-live-") as t:
+    with tempfile.TemporaryDirectory(prefix="chollima-asr-live-") as t, ExitStack() as stack:
+        worker=stack.enter_context(ResidentSense(cfg,args.lang,args.threads)) if args.resident and backend=="sensevoice" else None
         for pcm in chunks(source,cfg,args.chunk,True):
             duration=len(pcm)/(RATE*2)
             begin=time.monotonic()
-            rows=recognize(cfg,backend,args.lang,args.threads,pcm,Path(t))
+            if worker:
+                text=worker.recognize(pcm)
+                rows=[segment(0,duration,text)] if clean(text) else []
+            else:
+                rows=recognize(cfg,backend,args.lang,args.threads,pcm,Path(t))
             print(json.dumps({"audio_start":offset,"audio_end":offset+duration,"backend":backend,
                 "processing_seconds":round(time.monotonic()-begin,3),
                 "segments":[segment(offset+r["start"],offset+r["end"],r["text"]) for r in rows]},ensure_ascii=False),flush=True)
             offset+=duration
 
 def main():
-    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.2")
+    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.3")
     p.add_argument("mode",choices=["doctor","file","batch","compare","live"])
     p.add_argument("input",nargs="?")
     p.add_argument("--backend",choices=["auto","whisper","sensevoice"],default="auto")
@@ -288,6 +307,7 @@ def main():
     p.add_argument("--group",type=int,default=1,help="SenseVoice chunks per invocation (file/batch/compare only)")
     p.add_argument("--out",type=Path,default=HOME/"chollima-asr-output")
     p.add_argument("--restart",action="store_true")
+    p.add_argument("--resident",action="store_true",help="Experimental native resident SenseVoice process")
     a=p.parse_args()
     cfg=settings()
     if a.mode=="doctor":
@@ -297,6 +317,8 @@ def main():
         p.error("input required; threads=1..8, chunk=3..30")
     if not 1<=a.group<=8 or a.chunk*a.group>120:
         p.error("group=1..8; chunk * group <= 120 seconds")
+    if a.resident and (a.group!=1 or a.backend=="whisper"):
+        p.error("--resident requires --group 1 and SenseVoice")
     if a.mode=="live" and a.group!=1:
         p.error("live mode requires --group 1")
     if not cfg["ffmpeg"]:
@@ -307,6 +329,10 @@ def main():
     backends=available if a.mode=="compare" else [available[0] if a.backend=="auto" else a.backend]
     if any(b not in available for b in backends):
         p.error("Requested backend not ready")
+    if a.resident and "sensevoice" not in backends:
+        p.error("Resident mode requires SenseVoice")
+    if a.resident and not Path(os.environ.get("ASR_SENSE_WORKER",str(DEFAULT_WORKER))).expanduser().is_file():
+        p.error("Run bash asr/build-sense-worker.sh first")
     if a.mode=="live":
         live(a.input,a,cfg,backends[0])
         return 0
