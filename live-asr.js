@@ -10,7 +10,7 @@ function resetTranslation(){epoch++;pending=[];failed=false;skipped=0;jp.textCon
 function dispatch(){
  if(job||!pending.length||failed)return;
  if(!worker){
-   worker=new Worker("translation-worker.js?v=14"+(fast?"&fast=1":""),{type:"module"});
+   worker=new Worker("translation-worker.js?v=15"+(fast?"&fast=1":""),{type:"module"});
    worker.onmessage=({data:d})=>{
      if(d.type==="progress"){ts.textContent="翻訳モデル準備中: "+d.file+" "+d.percent+"%";return;}
      if(!job||d.id!==job.id)return;
@@ -19,11 +19,11 @@ function dispatch(){
        if(d.type==="result"){
          if(d.text){jp.textContent=d.text;caption.textContent=done.text;done.el.textContent="["+fmt(done.start)+"] "+done.text+" / "+d.text;ts.textContent="日本語訳 / "+fmt(done.start)+" / 翻訳 "+(d.ms/1000).toFixed(2)+"秒 / "+d.threads+"スレッド"+(skipped?" / 省略 "+skipped+"件":"");}
          else ts.textContent="翻訳結果なし";
-       }else{failed=true;ts.textContent="翻訳エラー: "+d.error+"（原文認識は継続）";pending=[];worker.terminate();worker=null;}
+       }else if(d.type==="rejected"){jp.textContent="";caption.textContent=done.text;ts.textContent="翻訳保留 / "+d.reason+" / "+fmt(done.start)+" / "+(d.ms/1000).toFixed(2)+"秒";done.el.textContent="["+fmt(done.start)+"] "+done.text+"（翻訳保留）";}else{failed=true;jp.textContent="";caption.textContent=done.text;ts.textContent="翻訳エラー: "+d.error+"（原文認識は継続）";pending=[];worker.terminate();worker=null;}
      }
      dispatch();
    };
-   worker.onerror=e=>{failed=true;job=null;pending=[];ts.textContent="翻訳エンジン起動失敗: "+(e.message||"不明")+"（原文認識は継続）";worker.terminate();worker=null;};
+   worker.onerror=e=>{failed=true;jp.textContent="";if(job)caption.textContent=job.text;job=null;pending=[];ts.textContent="翻訳エンジン起動失敗: "+(e.message||"不明")+"（原文認識は継続）";worker.terminate();worker=null;};
  }
  job=pending.shift();if(!jp.textContent)ts.textContent="日本語に翻訳中…";
  worker.postMessage({type:"translate",id:job.id,lang:job.lang,text:job.text});
