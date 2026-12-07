@@ -87,7 +87,7 @@ def start(station,url,lang,engine='cpu'):
         log=folder/(name+".log")
         with log.open("wb") as err:
             p=subprocess.Popen([sys.executable,str(ROOT/"asr/engine.py"),"live",url,
-                *(["--backend","qnn"] if engine=="qnn" else ["--preset","light"]),"--lang",lang,"--chunk","5"],
+                *(["--backend","qnn"] if engine=="qnn" else ["--preset","light"]),"--lang",lang,"--chunk","5" if engine=="qnn" else "8","--pause-split"],
                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=err,
                 text=True,encoding="utf-8",errors="replace",start_new_session=True)
         s={"id":token,"station":station,"lang":lang,"started":utc(),"engine":engine,"path":path,"log":log,
