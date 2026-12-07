@@ -1,5 +1,5 @@
 import unittest
-from engine import parse_whisper,parse_sense,stamp,write_results,probe_ffmpeg
+from engine import parse_whisper,parse_sense,stamp,write_results,probe_ffmpeg,parse_sense_batch
 from unittest.mock import patch
 from types import SimpleNamespace
 from pathlib import Path
@@ -16,6 +16,11 @@ class TestASR(unittest.TestCase):
     def test_sense(self):
         self.assertEqual(parse_sense('log\n{"text":"안녕하세요"}\n',4)[0]["end"],4)
         with self.assertRaises(ValueError):parse_sense("missing",1)
+    def test_sense_batch(self):
+        rows=parse_sense_batch('log\n{"text":"日本語"}\n{"text":""}\n{"text":"한국어"}',[2,3,4])
+        self.assertEqual([r[0]["text"] if r else "" for r in rows],["日本語","","한국어"])
+        self.assertEqual(rows[2][0]["end"],4)
+        with self.assertRaises(ValueError):parse_sense_batch('{"text":"x"}',[1,2])
     def test_stamp(self):
         self.assertEqual(stamp(3661.125,True),"01:01:01,125")
     def test_files(self):
