@@ -33,7 +33,7 @@ def run_session(s):
     p=s["process"]
     try:
         with s["path"].open("a",encoding="utf-8") as out:
-            out.write(json.dumps({"type":"session","station":s["station"],"started_utc":s["started"],"language":s["lang"],"clock":"audio offset since decoder start; independent of player"},ensure_ascii=False)+"\n")
+            out.write(json.dumps({"type":"session","station":s["station"],"started_utc":s["started"],"language":s["lang"],"engine":s["engine"],"clock":"audio offset since decoder start; independent of player"},ensure_ascii=False)+"\n")
             out.flush()
             for line in p.stdout:
                 try: row=json.loads(line)
@@ -50,7 +50,7 @@ def run_session(s):
             with LOCK:
                 s["state"]="stopped" if s["stop"] or code==0 else "error"
                 if s["state"]=="error":
-                    s["error"]=f"ASR exit {code}; see {s['log'].name}"
+                    s["error"]=f"ASR exit {code}; "+s["log"].read_text(encoding="utf-8",errors="replace")[-400:]
             out.write(json.dumps({"type":"end","ended_utc":utc(),"exit":code},ensure_ascii=False)+"\n")
     except Exception as e:
         with LOCK:
@@ -70,9 +70,12 @@ def watchdog(s):
             terminate(s["process"])
             return
 
-def start(station,url,lang):
+def start(station,url,lang,engine='cpu'):
     global SESSION
     if lang not in LANGS: raise ValueError("Unsupported language")
+    if engine not in ("cpu","qnn"): raise ValueError("Unsupported engine")
+    if engine=="qnn" and not (Path.home()/".local/share/chollima-asr/npu-bridge/bridge.key").is_file():
+        raise ValueError("NPU bridge not installed")
     with LOCK:
         if SESSION and SESSION["process"].poll() is None:
             raise ValueError("ASR session already active; stop it first")
@@ -84,10 +87,10 @@ def start(station,url,lang):
         log=folder/(name+".log")
         with log.open("wb") as err:
             p=subprocess.Popen([sys.executable,str(ROOT/"asr/engine.py"),"live",url,
-                "--preset","light","--lang",lang,"--chunk","5"],
+                *(["--backend","qnn"] if engine=="qnn" else ["--preset","light"]),"--lang",lang,"--chunk","5"],
                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=err,
                 text=True,encoding="utf-8",errors="replace",start_new_session=True)
-        s={"id":token,"station":station,"lang":lang,"started":utc(),"path":path,"log":log,
+        s={"id":token,"station":station,"lang":lang,"started":utc(),"engine":engine,"path":path,"log":log,
            "process":p,"state":"starting","error":"","rows":deque(maxlen=120),"seq":0,
            "seen":time.monotonic(),"stop":False}
         SESSION=s
