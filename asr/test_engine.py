@@ -1,0 +1,21 @@
+import unittest
+from engine import parse_whisper,parse_sense,stamp,write_results
+from pathlib import Path
+import tempfile,json
+class TestASR(unittest.TestCase):
+    def test_whisper(self):
+        d={"transcription":[{"offsets":{"from":1000,"to":2500},"text":" テスト "}]}
+        self.assertEqual(parse_whisper(d,2),[{"start":1.0,"end":2.0,"text":"テスト"}])
+    def test_sense(self):
+        self.assertEqual(parse_sense('log\n{"text":"안녕하세요"}\n',4)[0]["end"],4)
+        with self.assertRaises(ValueError):parse_sense("missing",1)
+    def test_stamp(self):
+        self.assertEqual(stamp(3661.125,True),"01:01:01,125")
+    def test_files(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"test"
+            state={"segments":[{"start":0,"end":1,"text":"字幕"}]}
+            write_results(p,state)
+            self.assertIn("00:00:00,000 --> 00:00:01,000",Path(str(p)+".srt").read_text())
+            self.assertEqual(json.loads(Path(str(p)+".json").read_text()),state)
+if __name__=="__main__":unittest.main()

@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Local ASR orchestration. No model weights or audio are sent to any service."""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+HOME=Path.home()
+RATE=16000
+MODEL_DIR=HOME/".local/share/chollima-asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+def executable(env,name,paths=()):
+    value=os.environ.get(env)
+    if value:
+        return shutil.which(os.path.expanduser(value))
+    for p in [shutil.which(name), *paths]:
+        if p and Path(p).is_file() and os.access(p,os.X_OK):
+            return str(p)
+    return None
+
+def settings():
+    whisper=executable("ASR_WHISPER_BIN","whisper-cli",[
+        HOME/"whisper.cpp/build/bin/whisper-cli",
+        HOME/"whisper.cpp/main"])
+    model=Path(os.environ.get("ASR_WHISPER_MODEL",str(HOME/"whisper.cpp/models/ggml-small-q5_1.bin"))).expanduser()
+    sense=executable("ASR_SHERPA_BIN","sherpa-onnx-offline",[
+        HOME/"sherpa-onnx/build/bin/sherpa-onnx-offline",
+        HOME/".local/bin/sherpa-onnx-offline"])
+    sm=Path(os.environ.get("ASR_SENSE_MODEL",str(MODEL_DIR/"model.int8.onnx"))).expanduser()
+    tok=Path(os.environ.get("ASR_SENSE_TOKENS",str(MODEL_DIR/"tokens.txt"))).expanduser()
+    return {
+        "ffmpeg":shutil.which("ffmpeg"),
+        "whisper":{"bin":whisper,"model":str(model),"ready":bool(whisper and model.is_file())},
+        "sensevoice":{"bin":sense,"model":str(sm),"tokens":str(tok),"ready":bool(sense and sm.is_file() and tok.is_file())}
+    }
+
+def run(cmd,timeout=180):
+    p=subprocess.run([str(x) for x in cmd],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout)
+    if p.returncode:
+        raise RuntimeError(f"{Path(cmd[0]).name}: exit {p.returncode}: {p.stderr[-1200:]}")
+    return p.stdout
+
+def clean(text):
+    return " ".join(text.split())
+
+def segment(start,end,text):
+    return {"start":round(start,3),"end":round(end,3),"text":clean(text)}
+
+def parse_whisper(data,duration):
+    rows=[]
+    if not isinstance(data.get("transcription"),list):
+        raise ValueError("whisper JSON has no transcription array")
+    for r in data["transcription"]:
+        off=r.get("offsets",{})
+        a=max(0,min(duration,float(off["from"])/1000))
+        b=max(a,min(duration,float(off["to"])/1000))
+        text=clean(r.get("text",""))
+        if text and b>a:
+            rows.append(segment(a,b,text))
+    return rows
+
+def parse_sense(stdout,duration):
+    for line in stdout.splitlines():
+        try:
+            row=json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row,dict) and isinstance(row.get("text"),str):
+            text=clean(row["text"])
+            # Chunk-level boundaries, not word-level alignments.
+            return [segment(0,duration,text)] if text else []
+    raise ValueError("SenseVoice CLI did not return JSON text")
+
+def recognize(cfg,backend,language,threads,pcm,tmp):
+    duration=len(pcm)/(2*RATE)
+    wav=tmp/"input.wav"
+    with wave.open(str(wav),"wb") as w:
+        w.setparams((1,2,RATE,0,"NONE","not compressed"))
+        w.writeframes(pcm)
+    b=cfg[backend]
+    if backend=="whisper":
+        out=tmp/"result"
+        out.with_suffix(".json").unlink(missing_ok=True)
+        run([b["bin"],"-m",b["model"],"-f",wav,"-l",language,"-t",threads,"-oj","-of",out])
+        return parse_whisper(json.loads(out.with_suffix(".json").read_text(encoding="utf-8")),duration)
+    if language not in ("auto","zh","ja","ko","en","yue"):
+        raise ValueError("SenseVoice supports auto/zh/ja/ko/en/yue")
+    return parse_sense(run([b["bin"],"--sense-voice-model="+b["model"],"--tokens="+b["tokens"],
+        "--sense-voice-language="+language,"--sense-voice-use-itn=true","--num-threads="+str(threads),
+        "--debug=false",wav]),duration)
+
+def chunks(source,cfg,seconds,live=False):
+    # Decode incrementally; never make a full WAV copy of a long recording.
+    cmd=[cfg["ffmpeg"],"-nostdin","-hide_banner","-loglevel","error"]
+    if live:
+        cmd+=["-rw_timeout","15000000"]
+    cmd+=["-i",str(source),"-map","0:a:0","-vn","-ac","1","-ar",str(RATE),"-f","s16le","pipe:1"]
+    with tempfile.TemporaryFile() as err:
+        p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err)
+        try:
+            while True:
+                pcm=p.stdout.read(seconds*RATE*2)
+                if not pcm:
+                    break
+                if len(pcm)%2:
+                    raise RuntimeError("Invalid PCM length")
+                yield pcm
+            rc=p.wait(timeout=10)
+            if rc:
+                err.seek(0)
+                raise RuntimeError("ffmpeg: "+err.read(3000).decode("utf-8","replace"))
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            p.stdout.close()
+
+def stamp(t,comma=False):
+    n=max(0,round(t*1000))
+    h,n=divmod(n,3600000)
+    m,n=divmod(n,60000)
+    s,n=divmod(n,1000)
+    return f"{h:02}:{m:02}:{s:02}{',' if comma else '.'}{n:03}"
+
+def atomic(path,text):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as f:
+        name=f.name
+        f.write(text)
+    try:
+        os.replace(name,path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+def write_results(prefix,state):
+    rows=state["segments"]
+    atomic(Path(str(prefix)+".json"),json.dumps(state,ensure_ascii=False,indent=2)+"\n")
+    atomic(Path(str(prefix)+".txt"),"\n".join(r["text"] for r in rows)+"\n")
+    def subs(comma):
+        return "\n\n".join(f"{i}\n{stamp(r['start'],comma)} --> {stamp(r['end'],comma)}\n{r['text']}" for i,r in enumerate(rows,1))+"\n"
+    atomic(Path(str(prefix)+".srt"),subs(True))
+    atomic(Path(str(prefix)+".vtt"),"WEBVTT\n\n"+subs(False))
+
+def file_id(path):
+    s=path.stat()
+    return [str(path.resolve()),s.st_size,s.st_mtime_ns]
+
+def process_file(source,prefix,args,cfg,backend):
+    # Resume only when the input identity and backend settings still match.
+    b=cfg[backend]
+    signature={"input":file_id(source),"backend":backend,"language":args.lang,"chunk":args.chunk,
+        "threads":args.threads,"model":file_id(Path(b["model"])),"bin":file_id(Path(b["bin"])),
+        "tokens":file_id(Path(b["tokens"])) if backend=="sensevoice" else None}
+    cp=Path(str(prefix)+".checkpoint.json")
+    state={"signature":signature,"chunks":0,"audio_seconds":0,"processing_seconds":0,"segments":[],"complete":False}
+    if cp.exists() and not args.restart:
+        state=json.loads(cp.read_text(encoding="utf-8"))
+        if state["signature"]!=signature:
+            raise ValueError("Checkpoint differs; use --restart or a new output directory")
+    if state["complete"]:
+        write_results(prefix,state)
+        return state
+    with tempfile.TemporaryDirectory(prefix="chollima-asr-") as t:
+        offset=0
+        for i,pcm in enumerate(chunks(source,cfg,args.chunk)):
+            duration=len(pcm)/(RATE*2)
+            if i<state["chunks"]:
+                offset+=duration
+                continue
+            begin=time.monotonic()
+            rows=recognize(cfg,backend,args.lang,args.threads,pcm,Path(t))
+            for row in rows:
+                state["segments"].append(segment(offset+row["start"],offset+row["end"],row["text"]))
+            offset+=duration
+            state["chunks"]=i+1
+            state["audio_seconds"]=round(offset,3)
+            state["processing_seconds"]+=time.monotonic()-begin
+            atomic(cp,json.dumps(state,ensure_ascii=False))
+            print(f"{source.name}: {offset:.1f}s / ASR RTF {state['processing_seconds']/offset:.3f}",file=sys.stderr)
+    if not state["chunks"]:
+        raise RuntimeError("No audio decoded")
+    state["complete"]=True
+    atomic(cp,json.dumps(state,ensure_ascii=False))
+    write_results(prefix,state)
+    return state
+
+def live(source,args,cfg,backend):
+    # Experimental: sequential chunks; not synchronized to another media player.
+    offset=0
+    with tempfile.TemporaryDirectory(prefix="chollima-asr-live-") as t:
+        for pcm in chunks(source,cfg,args.chunk,True):
+            duration=len(pcm)/(RATE*2)
+            begin=time.monotonic()
+            rows=recognize(cfg,backend,args.lang,args.threads,pcm,Path(t))
+            print(json.dumps({"audio_start":offset,"audio_end":offset+duration,"backend":backend,
+                "processing_seconds":round(time.monotonic()-begin,3),
+                "segments":[segment(offset+r["start"],offset+r["end"],r["text"]) for r in rows]},ensure_ascii=False),flush=True)
+            offset+=duration
+
+def main():
+    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.1")
+    p.add_argument("mode",choices=["doctor","file","batch","compare","live"])
+    p.add_argument("input",nargs="?")
+    p.add_argument("--backend",choices=["auto","whisper","sensevoice"],default="auto")
+    p.add_argument("--lang",default="ja")
+    p.add_argument("--threads",type=int,default=2)
+    p.add_argument("--chunk",type=int,default=15)
+    p.add_argument("--out",type=Path,default=HOME/"chollima-asr-output")
+    p.add_argument("--restart",action="store_true")
+    a=p.parse_args()
+    cfg=settings()
+    if a.mode=="doctor":
+        print(json.dumps(cfg,ensure_ascii=False,indent=2))
+        return 0 if cfg["ffmpeg"] and any(cfg[k]["ready"] for k in ("sensevoice","whisper")) else 1
+    if not a.input or not 1<=a.threads<=8 or not 3<=a.chunk<=30:
+        p.error("input required; threads=1..8, chunk=3..30")
+    if not cfg["ffmpeg"]:
+        p.error("Install ffmpeg")
+    available=[b for b in ("sensevoice","whisper") if cfg[b]["ready"]]
+    if not available:
+        p.error("No backend found. Run doctor and configure model/executable paths.")
+    backends=available if a.mode=="compare" else [available[0] if a.backend=="auto" else a.backend]
+    if any(b not in available for b in backends):
+        p.error("Requested backend not ready")
+    if a.mode=="live":
+        live(a.input,a,cfg,backends[0])
+        return 0
+    source=Path(a.input).expanduser().resolve()
+    exts={".wav",".mp3",".m4a",".aac",".flac",".ogg",".opus",".mp4",".mkv",".webm",".mov"}
+    files=sorted(x for x in source.iterdir() if x.is_file() and x.suffix.lower() in exts) if a.mode=="batch" and source.is_dir() else [source] if a.mode!="batch" and source.is_file() else []
+    if not files:
+        p.error("No input audio/video files found")
+    # The local web server serves the repository; keep private results elsewhere.
+    out=a.out.expanduser().resolve()
+    repo=Path(__file__).resolve().parent.parent
+    if out==repo or repo in out.parents:
+        p.error("Output must be outside the web-served repository")
+    report=[]
+    failures=0
+    for src in files:
+        for b in backends:
+            digest=hashlib.sha256(str(src).encode()).hexdigest()[:10]
+            prefix=out/b/(src.name+"."+digest)
+            try:
+                state=process_file(src,prefix,a,cfg,b)
+                report.append({"file":str(src),"backend":b,"seconds":state["audio_seconds"],
+                    "asr_seconds":round(state["processing_seconds"],3),
+                    "rtf":round(state["processing_seconds"]/state["audio_seconds"],4),"output":str(prefix)})
+            except Exception as e:
+                failures+=1
+                print(f"{src.name} / {b}: {e}",file=sys.stderr)
+    print(json.dumps(report,ensure_ascii=False,indent=2))
+    return int(bool(failures))
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except Exception as e:
+        print(str(e),file=sys.stderr)
+        sys.exit(1)
