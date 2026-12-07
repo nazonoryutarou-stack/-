@@ -78,7 +78,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path=urllib.parse.urlsplit(self.path).path
         try:
-            if path=='/api/version': return self.reply({'version':'0.9'})
+            if path=='/api/version': return self.reply({'version':'0.10'})
             if path=='/api/guide-latest':
                 return self.reply(guide.latest())
             if path.startswith('/api/guide/'):
