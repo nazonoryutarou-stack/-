@@ -14,7 +14,7 @@ done
 if [ "${#missing[@]}" -gt 0 ]; then
   pkg install -y "${missing[@]}"
 fi
-for tool in javac java aapt2 d8 apksigner ffmpeg python keytool; do
+for tool in javac java jar aapt2 d8 apksigner ffmpeg python keytool; do
   command -v "$tool" >/dev/null || { echo "missing: $tool"; exit 1; }
 done
 SAMPLE="$HOME/.local/share/chollima-asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/test_wavs/ja.wav"
@@ -24,7 +24,8 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/classes" "$WORK/dex" "$WORK/assets"
 ffmpeg -hide_banner -loglevel error -i "$SAMPLE" -ac 1 -ar 16000 -f s16le "$WORK/assets/ja.pcm"
 javac --release 8 -classpath "$SDK" -d "$WORK/classes" "$HERE/MainActivity.java"
-d8 --min-api 33 --lib "$SDK" --output "$WORK/dex" "$WORK/classes"
+jar cf "$WORK/classes.jar" -C "$WORK/classes" .
+d8 --min-api 33 --lib "$SDK" --output "$WORK/dex" "$WORK/classes.jar"
 aapt2 link -I "$SDK" --manifest "$HERE/AndroidManifest.xml" -A "$WORK/assets" -o "$WORK/unsigned.apk"
 python - "$WORK" <<'PY'
 import sys,zipfile
