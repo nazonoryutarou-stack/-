@@ -94,7 +94,7 @@ class Handler(SimpleHTTPRequestHandler):
             url=body.get("url")
             if not isinstance(station,str) or url not in SOURCES.get(station,[]):
                 raise ValueError("Only known broadcast sources are supported")
-            return self.reply(live_asr.start(station,url,body.get("lang","ko")))
+            return self.reply(live_asr.start(station,url,body.get("lang","ko"),body.get("engine","cpu")))
         except (ValueError,TypeError) as e:
             return self.reply({"error":str(e)[:240]},status=400)
         except Exception as e:
