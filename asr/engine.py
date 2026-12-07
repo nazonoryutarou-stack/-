@@ -6,6 +6,7 @@ import itertools
 from contextlib import ExitStack
 from resident import ResidentSense, DEFAULT_WORKER
 from qnn_bridge import QnnSense, TOKEN
+from live_segments import utterances
 import json
 import os
 import shutil
@@ -168,7 +169,7 @@ def chunks(source,cfg,seconds,live=False):
         p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err)
         try:
             while True:
-                pcm=p.stdout.read(seconds*RATE*2)
+                pcm=p.stdout.read(int(seconds*RATE*2))
                 if not pcm:
                     break
                 if len(pcm)%2:
@@ -289,21 +290,29 @@ def live(source,args,cfg,backend):
     with tempfile.TemporaryDirectory(prefix="chollima-asr-live-") as t, ExitStack() as stack:
         cls=QnnSense if backend=="qnn" else ResidentSense if args.resident and backend=="sensevoice" else None
         worker=stack.enter_context(cls(cfg,args.lang,args.threads)) if cls else None
-        for pcm in chunks(source,cfg,args.chunk,True):
+        def fixed():
+            pos=0
+            for pcm in chunks(source,cfg,args.chunk,True):
+                end=pos+len(pcm)/(RATE*2)
+                yield pos,end,pcm,"limit"
+                pos=end
+        stream=utterances(chunks(source,cfg,0.02,True),args.chunk) if args.pause_split else fixed()
+        for start,end,pcm,reason in stream:
             duration=len(pcm)/(RATE*2)
             begin=time.monotonic()
-            if worker:
+            if not pcm:
+                rows=[]
+            elif worker:
                 text=worker.recognize(pcm)
                 rows=[segment(0,duration,text)] if clean(text) else []
             else:
                 rows=recognize(cfg,backend,args.lang,args.threads,pcm,Path(t))
-            print(json.dumps({"audio_start":offset,"audio_end":offset+duration,"backend":backend,
-                "processing_seconds":round(time.monotonic()-begin,3),
-                "segments":[segment(offset+r["start"],offset+r["end"],r["text"]) for r in rows]},ensure_ascii=False),flush=True)
-            offset+=duration
+            print(json.dumps({"audio_start":round(start,3),"audio_end":round(end,3),"backend":backend,
+                "boundary":reason,"processing_seconds":round(time.monotonic()-begin,3),
+                "segments":[segment(start+r["start"],start+r["end"],r["text"]) for r in rows]},ensure_ascii=False),flush=True)
 
 def main():
-    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.5")
+    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.6")
     p.add_argument("mode",choices=["doctor","file","batch","compare","live"])
     p.add_argument("input",nargs="?")
     p.add_argument("--backend",choices=["auto","whisper","sensevoice","qnn"],default="auto")
@@ -314,8 +323,11 @@ def main():
     p.add_argument("--group",type=int,default=1,help="SenseVoice chunks per invocation (file/batch/compare only)")
     p.add_argument("--out",type=Path,default=HOME/"chollima-asr-output")
     p.add_argument("--restart",action="store_true")
+    p.add_argument("--pause-split",action="store_true",help="Experimental live pause and steady-tone detection")
     p.add_argument("--resident",action="store_true",help="Experimental native resident SenseVoice process")
     a=p.parse_args()
+    if a.pause_split and a.mode!="live":
+        p.error("--pause-split is live only")
     if a.preset:
         if a.backend in ("whisper","qnn") or a.mode=="compare" or a.group!=1:
             p.error("Presets require SenseVoice, group 1, and file/batch/live mode")
