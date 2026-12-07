@@ -2,6 +2,7 @@ import base64, concurrent.futures, hashlib, hmac, ipaddress, json, os, re, secre
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import guide
+import live_asr
 ROOT=Path(__file__).resolve().parent
 SOURCES={
 'kctv':['https://stream.intchoson.com/kctv/index.m3u8','https://tv.intchoson.com/kctv/main_stream.m3u8','https://live.koryocdn.org/kctv/video.m3u8'],
@@ -75,10 +76,37 @@ class Handler(SimpleHTTPRequestHandler):
     def reply(self,data,ctype='application/json; charset=utf-8',status=200):
         if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+    def do_POST(self):
+        path=urllib.parse.urlsplit(self.path).path
+        if path not in ("/api/asr/start","/api/asr/stop"):
+            return self.reply({"error":"not found"},status=404)
+        if self.headers.get("Origin")!="http://127.0.0.1:18765" or self.headers.get("Host")!="127.0.0.1:18765":
+            return self.reply({"error":"local origin required"},status=403)
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=4096 or self.headers.get_content_type()!="application/json":
+                raise ValueError("Invalid request body")
+            body=json.loads(self.rfile.read(size))
+            if not isinstance(body,dict): raise ValueError("Invalid JSON")
+            if path.endswith("/stop"):
+                return self.reply(live_asr.stop(str(body.get("id",""))))
+            station=body.get("station")
+            url=body.get("url")
+            if not isinstance(station,str) or url not in SOURCES.get(station,[]):
+                raise ValueError("Only known broadcast sources are supported")
+            return self.reply(live_asr.start(station,url,body.get("lang","ko")))
+        except (ValueError,TypeError) as e:
+            return self.reply({"error":str(e)[:240]},status=400)
+        except Exception as e:
+            return self.reply({"error":str(e)[:240]},status=500)
     def do_GET(self):
         path=urllib.parse.urlsplit(self.path).path
         try:
-            if path=='/api/version': return self.reply({'version':'0.10'})
+            if path=='/api/version': return self.reply({'version':'0.10','live_asr':True})
+            if path=='/api/asr/status':
+                q=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                try: return self.reply(live_asr.get(q.get("id",[""])[0],int(q.get("after",["0"])[0])))
+                except ValueError as e: return self.reply({"error":str(e)},status=400)
             if path=='/api/guide-latest':
                 return self.reply(guide.latest())
             if path.startswith('/api/guide/'):
