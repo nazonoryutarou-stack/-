@@ -65,7 +65,7 @@ def utterances(frames,max_seconds=5,threshold_db=-48):
             if quiet>=18 or length>=limit:
                 reason="limit" if length>=limit else "pause"
                 data=b"".join(active)
-                if voiced>=8:
+                if voiced>=8 and not (reason=="pause" and tonal and voiced<=15):
                     yield (start/RATE,cursor/RATE,data,reason)
                 else:
                     yield (start/RATE,cursor/RATE,b"","idle")
