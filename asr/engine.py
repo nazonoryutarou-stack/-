@@ -5,6 +5,7 @@ import hashlib
 import itertools
 from contextlib import ExitStack
 from resident import ResidentSense, DEFAULT_WORKER
+from qnn_bridge import QnnSense, TOKEN
 import json
 import os
 import shutil
@@ -219,10 +220,13 @@ def file_id(path):
 
 def process_file(source,prefix,args,cfg,backend):
     # Resume only when the input identity and backend settings still match.
-    b=cfg[backend]
-    signature={"input":file_id(source),"backend":backend,"language":args.lang,"chunk":args.chunk,
-        "threads":args.threads,"model":file_id(Path(b["model"])),"bin":file_id(Path(b["bin"])),
-        "tokens":file_id(Path(b["tokens"])) if backend=="sensevoice" else None}
+    signature={"input":file_id(source),"backend":backend,"language":args.lang,"chunk":args.chunk,"threads":args.threads}
+    if backend=="qnn":
+        signature["bridge_apk"]=file_id(TOKEN.with_name("bridge.apk"))
+    else:
+        b=cfg[backend]
+        signature.update(model=file_id(Path(b["model"])),bin=file_id(Path(b["bin"])),
+            tokens=file_id(Path(b["tokens"])) if backend=="sensevoice" else None)
     group_size=args.group if backend=="sensevoice" else 1
     if group_size!=1:
         signature["group"]=group_size
@@ -252,9 +256,10 @@ def process_file(source,prefix,args,cfg,backend):
             if not group:
                 break
             begin=time.monotonic()
-            if args.resident and backend=="sensevoice":
+            if backend=="qnn" or (args.resident and backend=="sensevoice"):
                 if worker is None:
-                    worker=stack.enter_context(ResidentSense(cfg,args.lang,args.threads))
+                    cls=QnnSense if backend=="qnn" else ResidentSense
+                    worker=stack.enter_context(cls(cfg,args.lang,args.threads))
                 results=[]
                 for _,pcm in group:
                     text=worker.recognize(pcm)
@@ -282,7 +287,8 @@ def live(source,args,cfg,backend):
     # Experimental: sequential chunks; not synchronized to another media player.
     offset=0
     with tempfile.TemporaryDirectory(prefix="chollima-asr-live-") as t, ExitStack() as stack:
-        worker=stack.enter_context(ResidentSense(cfg,args.lang,args.threads)) if args.resident and backend=="sensevoice" else None
+        cls=QnnSense if backend=="qnn" else ResidentSense if args.resident and backend=="sensevoice" else None
+        worker=stack.enter_context(cls(cfg,args.lang,args.threads)) if cls else None
         for pcm in chunks(source,cfg,args.chunk,True):
             duration=len(pcm)/(RATE*2)
             begin=time.monotonic()
@@ -297,10 +303,10 @@ def live(source,args,cfg,backend):
             offset+=duration
 
 def main():
-    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.4")
+    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.5")
     p.add_argument("mode",choices=["doctor","file","batch","compare","live"])
     p.add_argument("input",nargs="?")
-    p.add_argument("--backend",choices=["auto","whisper","sensevoice"],default="auto")
+    p.add_argument("--backend",choices=["auto","whisper","sensevoice","qnn"],default="auto")
     p.add_argument("--lang",default="ja")
     p.add_argument("--threads",type=int,default=None)
     p.add_argument("--chunk",type=int,default=None)
@@ -311,19 +317,22 @@ def main():
     p.add_argument("--resident",action="store_true",help="Experimental native resident SenseVoice process")
     a=p.parse_args()
     if a.preset:
-        if a.backend=="whisper" or a.mode=="compare" or a.group!=1:
+        if a.backend in ("whisper","qnn") or a.mode=="compare" or a.group!=1:
             p.error("Presets require SenseVoice, group 1, and file/batch/live mode")
         threads,chunk={"fast":(6,10),"balanced":(4,15),"light":(2,10)}[a.preset]
         a.backend="sensevoice"
         a.resident=True
     else:
-        threads,chunk=2,15
+        threads,chunk=2,5 if a.backend=="qnn" else 15
     a.threads=threads if a.threads is None else a.threads
     a.chunk=chunk if a.chunk is None else a.chunk
     cfg=settings()
+    cfg["qnn"]={"installed":TOKEN.is_file() and TOKEN.with_name("bridge.apk").is_file(),"note":"Android bridge must be started; inference not checked by doctor"}
     if a.mode=="doctor":
         print(json.dumps(cfg,ensure_ascii=False,indent=2))
         return 0 if cfg["ffmpeg"] and any(cfg[k]["ready"] for k in ("sensevoice","whisper")) else 1
+    if a.backend=="qnn" and (a.chunk>5 or a.group!=1 or a.resident or a.mode=="compare"):
+        p.error("QNN requires 3..5 second chunks, group 1, no --resident and no compare")
     if not a.input or not 1<=a.threads<=8 or not 3<=a.chunk<=30:
         p.error("input required; threads=1..8, chunk=3..30")
     if not 1<=a.group<=8 or a.chunk*a.group>120:
@@ -335,6 +344,8 @@ def main():
     if not cfg["ffmpeg"]:
         p.error("Install or repair ffmpeg")
     available=[b for b in ("sensevoice","whisper") if cfg[b]["ready"]]
+    if a.backend=="qnn" and cfg["qnn"]["installed"]:
+        available.append("qnn")
     if not available:
         p.error("No backend found. Run doctor and configure model/executable paths.")
     backends=available if a.mode=="compare" else [available[0] if a.backend=="auto" else a.backend]
