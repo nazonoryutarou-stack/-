@@ -297,18 +297,29 @@ def live(source,args,cfg,backend):
             offset+=duration
 
 def main():
-    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.3")
+    p=argparse.ArgumentParser(description="Chollima local ASR engine 0.4")
     p.add_argument("mode",choices=["doctor","file","batch","compare","live"])
     p.add_argument("input",nargs="?")
     p.add_argument("--backend",choices=["auto","whisper","sensevoice"],default="auto")
     p.add_argument("--lang",default="ja")
-    p.add_argument("--threads",type=int,default=2)
-    p.add_argument("--chunk",type=int,default=15)
+    p.add_argument("--threads",type=int,default=None)
+    p.add_argument("--chunk",type=int,default=None)
+    p.add_argument("--preset",choices=["fast","balanced","light"],help="Resident SenseVoice: fast=6 threads/10s, balanced=4/15s, light=2/10s")
     p.add_argument("--group",type=int,default=1,help="SenseVoice chunks per invocation (file/batch/compare only)")
     p.add_argument("--out",type=Path,default=HOME/"chollima-asr-output")
     p.add_argument("--restart",action="store_true")
     p.add_argument("--resident",action="store_true",help="Experimental native resident SenseVoice process")
     a=p.parse_args()
+    if a.preset:
+        if a.backend=="whisper" or a.mode=="compare" or a.group!=1:
+            p.error("Presets require SenseVoice, group 1, and file/batch/live mode")
+        threads,chunk={"fast":(6,10),"balanced":(4,15),"light":(2,10)}[a.preset]
+        a.backend="sensevoice"
+        a.resident=True
+    else:
+        threads,chunk=2,15
+    a.threads=threads if a.threads is None else a.threads
+    a.chunk=chunk if a.chunk is None else a.chunk
     cfg=settings()
     if a.mode=="doctor":
         print(json.dumps(cfg,ensure_ascii=False,indent=2))
@@ -353,9 +364,13 @@ def main():
             digest=hashlib.sha256(str(src).encode()).hexdigest()[:10]
             prefix=out/b/(src.name+"."+digest)
             try:
+                started=time.monotonic()
                 state=process_file(src,prefix,a,cfg,b)
+                invocation_seconds=time.monotonic()-started
                 report.append({"file":str(src),"backend":b,"seconds":state["audio_seconds"],
                     "asr_seconds":round(state["processing_seconds"],3),
+                    "invocation_seconds":round(invocation_seconds,3),
+                    "preset":a.preset,
                     "rtf":round(state["processing_seconds"]/state["audio_seconds"],4),"output":str(prefix)})
             except Exception as e:
                 failures+=1
