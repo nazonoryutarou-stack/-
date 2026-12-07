@@ -5,7 +5,7 @@ const cache=new Map();
 const supported={ko:"ko",en:"en",zh:"zh",ja:"ja"};
 function generationBudget(text){
   const n=Array.from(text.replace(/\s/g,"")).length;
-  return Math.min(64,Math.max(16,Math.ceil(n*1.2)+12));
+  return Math.min(120,Math.max(16,Math.ceil(n*1.2)+12));
 }
 function invalidTranslation(source,text){
   const chars=Array.from(text.replace(/[\s\p{P}\p{S}]/gu,""));
