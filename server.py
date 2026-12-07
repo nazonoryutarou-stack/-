@@ -72,7 +72,12 @@ def tone():
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self,*a,**kw): super().__init__(*a,directory=str(ROOT),**kw)
     def end_headers(self):
-        self.send_header('Cache-Control','no-store'); super().end_headers()
+        self.send_header('Cache-Control','no-store')
+        u=urllib.parse.urlsplit(self.path)
+        if u.path in ('/','/index.html','/translation-worker.js') and urllib.parse.parse_qs(u.query).get('fast')==['1']:
+            self.send_header('Cross-Origin-Opener-Policy','same-origin')
+            self.send_header('Cross-Origin-Embedder-Policy','credentialless')
+        super().end_headers()
     def reply(self,data,ctype='application/json; charset=utf-8',status=200):
         if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
