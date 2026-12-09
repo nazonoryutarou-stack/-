@@ -95,7 +95,7 @@ class Handler(SimpleHTTPRequestHandler):
             body=json.loads(self.rfile.read(size))
             if not isinstance(body,dict): raise ValueError("Invalid JSON")
             if path=="/api/mt/translate":
-                return self.reply(native_mt.translate(body.get("text"),body.get("lang")))
+                return self.reply(native_mt.translate(body.get("text"),body.get("lang"),body.get("context","")))
             if path.endswith("/stop"):
                 return self.reply(live_asr.stop(str(body.get("id",""))))
             station=body.get("station")
