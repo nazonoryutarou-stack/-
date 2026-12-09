@@ -48,6 +48,15 @@ async function load(profile){
 self.onmessage=async({data:d})=>{
   try{
     const profile=d.profile||"m2m",config=profiles[profile];
+    if(profile==="native"){
+      const start=performance.now();
+      const response=await fetch("/api/mt/translate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:d.text,lang:d.lang}),signal:AbortSignal.timeout(40000)});
+      const data=await response.json();
+      if(!response.ok)throw Error(data.error||"Native translation failed");
+      const reason=d.lang==="ja"?"":invalidTranslation(d.text,data.text);
+      if(reason){self.postMessage({type:"rejected",id:d.id,reason,threads:0,profile,ms:Math.round(performance.now()-start)});return;}
+      self.postMessage({type:"result",id:d.id,text:data.text,threads:0,profile,ms:Math.round(performance.now()-start),timings:data.timings});return;
+    }
     if(!config)throw Error("Unknown translation model");
     if(d.type==="load"){await load(profile);self.postMessage({type:"ready",id:d.id,threads,profile});return;}
     if(!config.lang[d.lang])throw Error("翻訳には朝鮮語・英語・中国語・日本語の明示指定が必要です");
