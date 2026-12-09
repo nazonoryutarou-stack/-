@@ -81,7 +81,7 @@ def translate(text, lang, context=""):
         if not isinstance(result,str) or not result.strip():
             raise RuntimeError("Native translator returned no text")
         result = result.strip()
-        # Do not cache off-target Korean output or obvious explanatory wrappers.
+        # Cache only Korean-source results that pass basic Japanese-script checks.
         if lang == "ko" and re.search(r"[가-힣]", result) is None and re.search(r"[ぁ-ゖァ-ヺ一-龯]", result):
             CACHE[key] = result
             if len(CACHE)>CACHE_LIMIT: CACHE.popitem(last=False)
