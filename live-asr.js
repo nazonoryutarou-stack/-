@@ -26,7 +26,8 @@ for(const [value,label] of [["m2m","標準 M2M100"],["nllb","比較 NLLB（非�
 }
 profile.style.cssText=mode.style.cssText;
 mode.after(profile);
-profile.onchange=()=>{if(worker&&!job){worker.terminate();worker=null;}};
+try{const saved=localStorage.getItem("chollima.mt.profile");if([...profile.options].some(x=>x.value===saved))profile.value=saved;}catch{}
+profile.onchange=()=>{try{localStorage.setItem("chollima.mt.profile",profile.value)}catch{}if(worker&&!job){worker.terminate();worker=null;}};
 const MAX_WAIT_AUDIO=8;
 function trimQueue(queue,end){return queue.filter(x=>end-x.end<=MAX_WAIT_AUDIO).slice(-2);}
 function isCurrent(end,latest){return latest-end<=5;}
@@ -82,7 +83,7 @@ function addHistory(text){const d=document.createElement("div");d.textContent=te
 function dispatch(){
  if(job||!pending.length||failed)return;
  if(!worker){
-   worker=new Worker("translation-worker.js?v=19"+(fast?"&fast=1":""),{type:"module"});
+   worker=new Worker("translation-worker.js?v=20"+(fast?"&fast=1":""),{type:"module"});
    worker.onmessage=({data:d})=>{
      if(d.type==="progress"){ts.textContent="翻訳モデル準備中: "+d.file+" "+d.percent+"%";return;}
      if(!job||d.id!==job.id)return;
@@ -95,7 +96,7 @@ function dispatch(){
          note.className="asrTranslatedLine";note.textContent="日本語 ["+fmt(done.start)+"–"+fmt(done.end)+"] "+d.text;
          if(first.isConnected)done.parts[done.parts.length-1].el.after(note);
          translated.push({start:done.start,end:done.end,text:d.text});updateDigest();renderOverlay();
-         ts.textContent="日本語訳 / "+fmt(done.start)+" / 翻訳 "+(d.ms/1000).toFixed(2)+"秒 / "+(d.profile==="native"?"ネイティブ":d.threads+"スレッド")+" / 待ち "+((done.started-done.queued)/1000).toFixed(1)+"秒 / 原文との差 "+Math.max(0,audioEnd-done.end).toFixed(1)+"秒"+(skipped?" / 未翻訳 "+skipped+"件":"");
+         ts.textContent="日本語訳 / "+fmt(done.start)+" / 翻訳 "+(d.ms/1000).toFixed(2)+"秒 / "+(d.profile==="native"?(d.cached?"ネイティブ・キャッシュ":"ネイティブ"):d.threads+"スレッド")+" / 待ち "+((done.started-done.queued)/1000).toFixed(1)+"秒 / 原文との差 "+Math.max(0,audioEnd-done.end).toFixed(1)+"秒"+(skipped?" / 未翻訳 "+skipped+"件":"");
        }else if(d.type==="rejected"||d.type==="result"){
          jp.textContent="";caption.textContent=rawWindow.at(-1)?.text||done.text;mark(done.parts,"翻訳保留");
          ts.textContent="翻訳保留 / "+(d.reason||"空の結果")+" / "+fmt(done.start);
@@ -111,7 +112,7 @@ function dispatch(){
  if(!pending.length)return;
  job=pending.shift();job.started=performance.now();
  if(!jp.textContent)ts.textContent="日本語に翻訳中…";
- worker.postMessage({type:"translate",id:job.id,lang:job.lang,text:job.text,profile:profile.value});
+ worker.postMessage({type:"translate",id:job.id,lang:job.lang,text:job.text,profile:profile.value,context:profile.value==="native"?job.context:""});
 }
 function fail(message){
  failed=true;jp.textContent="";caption.textContent=rawWindow.at(-1)?.text||"";
@@ -120,8 +121,13 @@ function fail(message){
  ts.textContent="翻訳エラー: "+message+"（原文認識は継続）";
  if(worker)worker.terminate();worker=null;renderOverlay();
 }
+// Only a contiguous forced cut supplies background; never mix channels or old topics.
+function previousContext(rows,start){
+ const prev=[...rows].reverse().find(x=>x.end<=start+0.03&&x.start<start);
+ return prev&&prev.boundary==="limit"&&start-prev.end<=0.8?Array.from(prev.text).slice(-120).join(""):"";
+}
 function combine(parts){
- return {id:++nextId,epoch,lang:language.value,parts,start:parts[0].start,end:parts.at(-1).end,queued:parts[0].queued,text:parts.map(x=>x.text).join(" ")};
+ return {id:++nextId,epoch,lang:language.value,parts,start:parts[0].start,end:parts.at(-1).end,queued:parts[0].queued,text:parts.map(x=>x.text).join(" "),context:previousContext(rawWindow,parts[0].start)};
 }
 function flush(){
  clearTimeout(flushTimer);flushTimer=null;
@@ -143,7 +149,7 @@ function translate(s,el,boundary){
  buffer.push({...s,el,queued:performance.now()});clearTimeout(flushTimer);
  // Forced cuts are often incomplete; briefly wait for the continuation.
  if(boundary==="pause"||boundary==="end"||buffer.length>=2)flush();
- else flushTimer=setTimeout(flush,650);
+ else flushTimer=setTimeout(flush,profile.value==="native"?250:650);
 }
 async function request(path,body){const opts=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};const r=await fetch(path,{...opts,signal:AbortSignal.timeout(12000),cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);return d}
 function refresh(){button.disabled=busy||(!session&&!window.chollimaASRSource);button.textContent=session?"字幕停止":"字幕開始";language.disabled=engine.disabled=mode.disabled=profile.disabled=busy||!!session}
@@ -168,7 +174,7 @@ async function poll(){
    for(const r of d.rows){
      after=Math.max(after,r.seq);audioEnd=Math.max(audioEnd,r.audio_end||0);
      for(const s of r.segments||[]){
-       if(!s.text)continue;lastSeen=s.end;rawWindow.push(s);
+       if(!s.text)continue;lastSeen=s.end;rawWindow.push({...s,boundary:r.boundary});
        if(mode.value!=="ja"||failed||!["ko","en","zh","ja"].includes(language.value)||!jp.textContent||!isCurrent(translated.at(-1)?.end??-Infinity,audioEnd)){caption.textContent=s.text;jp.textContent="";}
        const item=addHistory("["+fmt(s.start)+"] "+s.text);
        translate(s,item,r.boundary);
@@ -183,6 +189,6 @@ async function poll(){
  }catch(e){status.textContent="通信エラー: "+e.message;if(/Unknown session/.test(e.message)){session=null;source=null;resetTranslation();}}
  finally{polling=false;refresh();}
 }
-setInterval(poll,750);refresh();
+setInterval(poll,350);refresh();
 window.addEventListener("pagehide",()=>{if(session)fetch("/api/asr/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:session}),keepalive:true}).catch(()=>{});});
 })();
