@@ -5,6 +5,35 @@ const button=by("asrToggle"),language=by("asrLanguage"),engine=by("asrEngine"),s
 const fast=window.crossOriginIsolated===true;
 by("asrFastLink").textContent=fast?"通常モードへ":"高速翻訳モードへ";by("asrFastLink").href=fast?"/":"/?fast=1";
 let session=null,busy=false,after=0,source=null,polling=false,worker=null,job=null,buffer=[],pending=[],epoch=0,nextId=0,failed=false,skipped=0,flushTimer=null,rawWindow=[],translated=[],audioEnd=0,lastSeen=0;
+// Overlay is independent of the browser's native video controls and survives screen fullscreen.
+const screen=by("screen"),video=by("video"),overlay=document.createElement("div"),overlayText=document.createElement("span"),overlayNote=document.createElement("small");
+overlay.id="asrScreenCaption";overlay.hidden=true;overlay.setAttribute("aria-hidden","true");
+overlay.append(overlayText,overlayNote);screen.append(overlay);
+const overlayStyle=document.createElement("style");
+overlayStyle.textContent="#asrScreenCaption{position:absolute;left:5%;right:5%;bottom:8%;z-index:1;pointer-events:none;text-align:center;line-height:1.4;color:white;overflow-wrap:anywhere;font-size:clamp(13px,3.2vw,24px);font-weight:650;text-shadow:0 1px 3px black}#asrScreenCaption[hidden]{display:none}#asrScreenCaption span{background:#000d;padding:.12em .35em;box-decoration-break:clone;-webkit-box-decoration-break:clone}#asrScreenCaption small{display:block;width:max-content;max-width:100%;margin:4px auto 0;padding:1px 5px;background:#000b;font-size:10px;font-weight:400}#screen:has(#tvControls:not([hidden])) #asrScreenCaption{bottom:65px}#screen:fullscreen #asrScreenCaption,#screen.focusScreen #asrScreenCaption{font-size:clamp(16px,3.5vmin,36px);bottom:max(8%,env(safe-area-inset-bottom))}#screen:fullscreen:has(#tvControls:not([hidden])) #asrScreenCaption,#screen.focusScreen:has(#tvControls:not([hidden])) #asrScreenCaption{bottom:calc(65px + env(safe-area-inset-bottom))}";
+document.head.append(overlayStyle);
+const overlayToggle=document.createElement("button");
+overlayToggle.type="button";overlayToggle.className="control";overlayToggle.title="テレビ画面の字幕を切り替え（音声受信は別系統）";
+let overlayEnabled=true;
+try{overlayEnabled=localStorage.getItem("chollima.asr.overlay")!=="off"}catch{}
+function updateOverlayToggle(){overlayToggle.textContent=overlayEnabled?"画面字幕 ON":"画面字幕 OFF";overlayToggle.setAttribute("aria-pressed",String(overlayEnabled))}
+overlayToggle.onclick=()=>{overlayEnabled=!overlayEnabled;try{localStorage.setItem("chollima.asr.overlay",overlayEnabled?"on":"off")}catch{}updateOverlayToggle();renderOverlay()};
+mode.after(overlayToggle);updateOverlayToggle();
+function selectOverlay(raw,japanese,end,translateOn){
+ const original=raw.at(-1),result=japanese.at(-1);
+ if(!original||end-original.end>=8)return null;
+ if(translateOn&&result&&end-result.end<=8&&original.end-result.end<=5)return {text:result.text,note:"日本語訳 · 別受信"};
+ return {text:original.text,note:translateOn?"原文 · 翻訳待ち／未翻訳":"原文 · 別受信"};
+}
+function renderOverlay(){
+ const active=window.chollimaASRSource;
+ const valid=overlayEnabled&&session&&source&&active&&active.url===source.url&&active.station===source.station&&!video.hidden&&!video.paused&&!screen.classList.contains("radio");
+ const row=valid?selectOverlay(rawWindow,translated,audioEnd,mode.value==="ja"&&!failed):null;
+ overlay.hidden=!row;
+ overlayText.textContent=row?.text||"";overlayNote.textContent=row?.note||"";
+}
+for(const name of ["playing","pause","emptied"])video.addEventListener(name,renderOverlay);
+new MutationObserver(renderOverlay).observe(video,{attributes:true,attributeFilter:["hidden"]});
 const fmt=t=>{const ms=Math.max(0,Math.round(t*1000));return [Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(x=>String(x).padStart(2,"0")).join(":")+"."+String(ms%1000).padStart(3,"0")};
 const terms=[
  ["縮地法",/축지법|축지술/],["行軍",/행군/],["移動速度・時間短縮",/이동속도|행군속도|시간을(?:대폭)?단축|시간단축/],
@@ -35,7 +64,7 @@ function updateDigest(){
 }
 function resetTranslation(){
  epoch++;clearTimeout(flushTimer);flushTimer=null;buffer=[];pending=[];failed=false;skipped=0;rawWindow=[];translated=[];audioEnd=0;lastSeen=0;jp.textContent="";ts.textContent="";updateTopic();updateDigest();
- if(worker&&job){worker.terminate();worker=null;}job=null;
+ if(worker&&job){worker.terminate();worker=null;}job=null;renderOverlay();
 }
 function mark(parts,label){for(const x of parts)x.el.textContent="["+fmt(x.start)+"] "+x.text+"（"+label+"）";}
 function addHistory(text){const d=document.createElement("div");d.textContent=text;history.append(d);while(history.children.length>240)history.firstElementChild.remove();return d}
@@ -53,7 +82,7 @@ function dispatch(){
          const first=done.parts[0].el, note=document.createElement("div");
          note.className="asrTranslatedLine";note.textContent="日本語 ["+fmt(done.start)+"–"+fmt(done.end)+"] "+d.text;
          if(first.isConnected)done.parts[done.parts.length-1].el.after(note);
-         translated.push({start:done.start,end:done.end,text:d.text});updateDigest();
+         translated.push({start:done.start,end:done.end,text:d.text});updateDigest();renderOverlay();
          ts.textContent="日本語訳 / "+fmt(done.start)+" / 翻訳 "+(d.ms/1000).toFixed(2)+"秒 / "+d.threads+"スレッド / 原文との差 "+Math.max(0,audioEnd-done.end).toFixed(1)+"秒"+(skipped?" / 未翻訳 "+skipped+"件":"");
        }else if(d.type==="rejected"||d.type==="result"){
          jp.textContent="";caption.textContent=done.text;mark(done.parts,"翻訳保留");
@@ -75,7 +104,7 @@ function fail(message){
  for(const x of pending)mark(x.parts,"未翻訳");mark(buffer,"未翻訳");
  pending=[];buffer=[];clearTimeout(flushTimer);flushTimer=null;job=null;
  ts.textContent="翻訳エラー: "+message+"（原文認識は継続）";
- if(worker)worker.terminate();worker=null;
+ if(worker)worker.terminate();worker=null;renderOverlay();
 }
 function combine(parts){
  return {id:++nextId,epoch,lang:language.value,parts,start:parts[0].start,end:parts.at(-1).end,text:parts.map(x=>x.text).join(" ")};
@@ -116,7 +145,7 @@ button.onclick=async()=>{
  catch(e){status.textContent=e.message;caption.textContent="字幕を開始できません";}finally{busy=false;refresh();}
 };
 async function poll(){
- refresh();if(!session||busy||polling)return;
+ refresh();renderOverlay();if(!session||busy||polling)return;
  const active=window.chollimaASRSource;
  if(!active||active.url!==source.url||active.station!==source.station){await stop();return;}
  polling=true;const id=session;
@@ -133,7 +162,7 @@ async function poll(){
      if(r.boundary==="idle"&&buffer.length&&audioEnd-buffer.at(-1).end>=0.6)flush();
    }
    if(language.value==="ko")updateTopic();else topic.textContent="話題の用語検出は朝鮮語のみ";
-   updateDigest();
+   updateDigest();renderOverlay();
    if(d.rows.length&&audioEnd-lastSeen>=8&&!job&&!pending.length&&!buffer.length){jp.textContent="";caption.textContent="音声待機中";}
    status.textContent=({starting:"準備中",running:"認識中",stopped:"停止",error:"エラー"}[d.state]||d.state)+" / "+(d.error||d.record);
    if(d.state==="stopped"||d.state==="error"){session=null;source=null;resetTranslation();caption.textContent="字幕停止中";}
