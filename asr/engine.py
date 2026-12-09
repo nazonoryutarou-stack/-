@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from resident import ResidentSense, DEFAULT_WORKER
 from qnn_bridge import QnnSense, TOKEN
 from live_segments import utterances
+from live_buffer import LiveBuffer
 import json
 import os
 import shutil
@@ -159,7 +160,7 @@ def recognize_group(cfg,backend,language,threads,pcms,tmp):
         "--debug=false",*files],timeout=300)
     return parse_sense_batch(stdout,[len(pcm)/(2*RATE) for pcm in pcms])
 
-def chunks(source,cfg,seconds,live=False):
+def chunks(source,cfg,seconds,live=False,on_process=None):
     # Decode incrementally; never make a full WAV copy of a long recording.
     cmd=[cfg["ffmpeg"],"-nostdin","-hide_banner","-loglevel","error"]
     if live:
@@ -168,6 +169,7 @@ def chunks(source,cfg,seconds,live=False):
     with tempfile.TemporaryFile() as err:
         p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=err)
         try:
+            if on_process: on_process(p)
             while True:
                 pcm=p.stdout.read(int(seconds*RATE*2))
                 if not pcm:
@@ -285,19 +287,26 @@ def process_file(source,prefix,args,cfg,backend):
     return state
 
 def live(source,args,cfg,backend):
-    # Experimental: sequential chunks; not synchronized to another media player.
-    offset=0
+    # Decode and segment independently of recognition. The clock is not the player clock.
     with tempfile.TemporaryDirectory(prefix="chollima-asr-live-") as t, ExitStack() as stack:
         cls=QnnSense if backend=="qnn" else ResidentSense if args.resident and backend=="sensevoice" else None
         worker=stack.enter_context(cls(cfg,args.lang,args.threads)) if cls else None
-        def fixed():
-            pos=0
-            for pcm in chunks(source,cfg,args.chunk,True):
-                end=pos+len(pcm)/(RATE*2)
-                yield pos,end,pcm,"limit"
-                pos=end
-        stream=utterances(chunks(source,cfg,0.02,True),args.chunk) if args.pause_split else fixed()
-        for start,end,pcm,reason in stream:
+        queue=stack.enter_context(LiveBuffer())
+        def decode():
+            stream=chunks(source,cfg,0.02 if args.pause_split else args.chunk,True,on_process=queue.register)
+            try:
+                if args.pause_split:
+                    yield from utterances(stream,args.chunk)
+                else:
+                    pos=0
+                    for pcm in stream:
+                        end=pos+len(pcm)/(RATE*2)
+                        yield pos,end,pcm,"limit"
+                        pos=end
+            finally:
+                stream.close()
+        queue.start(decode())
+        for start,end,pcm,reason,stats in queue:
             duration=len(pcm)/(RATE*2)
             begin=time.monotonic()
             if not pcm:
@@ -308,7 +317,7 @@ def live(source,args,cfg,backend):
             else:
                 rows=recognize(cfg,backend,args.lang,args.threads,pcm,Path(t))
             print(json.dumps({"audio_start":round(start,3),"audio_end":round(end,3),"backend":backend,
-                "boundary":reason,"processing_seconds":round(time.monotonic()-begin,3),
+                "boundary":reason,"processing_seconds":round(time.monotonic()-begin,3),**stats,
                 "segments":[segment(start+r["start"],start+r["end"],r["text"]) for r in rows]},ensure_ascii=False),flush=True)
 
 def main():
