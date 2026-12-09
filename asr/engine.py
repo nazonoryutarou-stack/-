@@ -293,7 +293,14 @@ def live(source,args,cfg,backend):
         worker=stack.enter_context(cls(cfg,args.lang,args.threads)) if cls else None
         queue=stack.enter_context(LiveBuffer())
         def decode():
-            stream=chunks(source,cfg,0.02 if args.pause_split else args.chunk,True,on_process=queue.register)
+            def raw_frames():
+                size=int((0.02 if args.pause_split else args.chunk)*RATE*2)
+                while True:
+                    data=sys.stdin.buffer.read(size)
+                    if not data: break
+                    if len(data)%2: raise ValueError("Odd PCM byte count")
+                    yield data
+            stream=raw_frames() if args.pcm_stdin else chunks(source,cfg,0.02 if args.pause_split else args.chunk,True,on_process=queue.register)
             try:
                 if args.pause_split:
                     yield from utterances(stream,args.chunk)
@@ -333,8 +340,14 @@ def main():
     p.add_argument("--out",type=Path,default=HOME/"chollima-asr-output")
     p.add_argument("--restart",action="store_true")
     p.add_argument("--pause-split",action="store_true",help="Experimental live pause and steady-tone detection")
+    p.add_argument("--pcm-stdin",action="store_true",help="Live raw PCM16 little-endian mono 16kHz on stdin")
     p.add_argument("--resident",action="store_true",help="Experimental native resident SenseVoice process")
     a=p.parse_args()
+    if a.pcm_stdin and a.mode!="live":
+        p.error("--pcm-stdin is live only")
+    if a.pcm_stdin and a.input not in (None,"-"):
+        p.error("Use - for raw stdin")
+    if a.pcm_stdin: a.input="-"
     if a.pause_split and a.mode!="live":
         p.error("--pause-split is live only")
     if a.preset:
@@ -362,7 +375,7 @@ def main():
         p.error("--resident requires --group 1 and SenseVoice")
     if a.mode=="live" and a.group!=1:
         p.error("live mode requires --group 1")
-    if not cfg["ffmpeg"]:
+    if not cfg["ffmpeg"] and not a.pcm_stdin:
         p.error("Install or repair ffmpeg")
     available=[b for b in ("sensevoice","whisper") if cfg[b]["ready"]]
     if a.backend=="qnn" and cfg["qnn"]["installed"]:
