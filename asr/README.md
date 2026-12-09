@@ -39,3 +39,14 @@ SenseVoiceの字幕時刻はチャンク単位の概算。VAD、話者分離、�
 
 ## Termuxの共有ライブラリ不整合
 FFmpegが `CANNOT LINK EXECUTABLE` となる場合は `pkg upgrade` でパッケージ全体を整合させ、`ffmpeg -version` で確認してください。doctor は実行可否とエラーを報告します。モデル取得スクリプトは必要コマンドが既にあれば apt を実行しません。
+
+## GRAVITY 配信録音の日本語文字起こし
+千里馬の共通ASRを利用。録音済みファイルまたはフォルダを指定し、日本語のJSON/TXT/SRT/VTTを生成します。翻訳・動画制作・外部APIは不要です。
+```sh
+cd ~/chollima
+bash gravity.sh
+bash gravity.sh ~/storage/shared/Download/配信176.m4a
+bash gravity.sh ~/storage/shared/Documents/whisper-in --profile whisper
+```
+引数なしの場合は既存の Documents/whisper-in を処理。出力先は Documents/gravity-transcripts（共有ストレージ未接続の場合はホームのgravity-transcripts）。プロファイル・バックエンド別に保存し、チェックポイントで再開します。元録音は変更しません。fast（既定）は常駐SenseVoiceを優先、未導入ならSenseVoice CLIまたはWhisperを選択します。whisper はWhisperのセグメント時刻を利用、npu は既存Androidブリッジの起動が必要。SenseVoice/NPUの時刻はチャンク単位の概算。fastの実測速度・精度は未検証。GRAVITYアプリのライブ内部音声を直接取り込む機能、Drive自動取得は未実装。
+テスト: `python -m unittest discover -s asr -p 'test_gravity.py'`。
