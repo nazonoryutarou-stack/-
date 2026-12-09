@@ -5,13 +5,13 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 JAR="${ANDROID_JAR:-${SDK:+$SDK/platforms/android-35/android.jar}}"
 [[ -f "$JAR" ]] || { echo "Set ANDROID_JAR to Android 35 android.jar" >&2; exit 1; }
-for name in aapt2 d8 apksigner javac keytool zip; do
+for name in aapt2 d8 apksigner javac jar keytool zip; do
   command -v "$name" >/dev/null || { echo "Missing $name; add Android build-tools / JDK to PATH" >&2; exit 1; }
 done
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/classes" "$WORK/dex" build
-aapt2 link -I "$JAR" --manifest app/src/main/AndroidManifest.xml -o "$WORK/base.apk"
+aapt2 link -I "$JAR" --min-sdk-version 29 --target-sdk-version 34 --version-code 1 --version-name 0.1 --manifest app/src/main/AndroidManifest.xml -o "$WORK/base.apk"
 javac --release 8 -classpath "$JAR" -d "$WORK/classes" app/src/main/java/local/chollima/gravity/*.java
 jar cf "$WORK/classes.jar" -C "$WORK/classes" .
 d8 --min-api 29 --lib "$JAR" --output "$WORK/dex" "$WORK/classes.jar"
