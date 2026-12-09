@@ -21,7 +21,7 @@ overlayToggle.onclick=()=>{overlayEnabled=!overlayEnabled;try{localStorage.setIt
 mode.after(overlayToggle);updateOverlayToggle();
 const profile=document.createElement("select");
 profile.setAttribute("aria-label","翻訳モデル");
-for(const [value,label] of [["m2m","標準 M2M100"],["nllb","比較 NLLB（非商用・約900MB）"]]){
+for(const [value,label] of [["m2m","標準 M2M100"],["nllb","比較 NLLB（非商用・約900MB）"],["native","ネイティブ Hy-MT（試験）"]]){
  const opt=document.createElement("option");opt.value=value;opt.textContent=label;profile.append(opt);
 }
 profile.style.cssText=mode.style.cssText;
@@ -82,7 +82,7 @@ function addHistory(text){const d=document.createElement("div");d.textContent=te
 function dispatch(){
  if(job||!pending.length||failed)return;
  if(!worker){
-   worker=new Worker("translation-worker.js?v=18"+(fast?"&fast=1":""),{type:"module"});
+   worker=new Worker("translation-worker.js?v=19"+(fast?"&fast=1":""),{type:"module"});
    worker.onmessage=({data:d})=>{
      if(d.type==="progress"){ts.textContent="翻訳モデル準備中: "+d.file+" "+d.percent+"%";return;}
      if(!job||d.id!==job.id)return;
@@ -95,7 +95,7 @@ function dispatch(){
          note.className="asrTranslatedLine";note.textContent="日本語 ["+fmt(done.start)+"–"+fmt(done.end)+"] "+d.text;
          if(first.isConnected)done.parts[done.parts.length-1].el.after(note);
          translated.push({start:done.start,end:done.end,text:d.text});updateDigest();renderOverlay();
-         ts.textContent="日本語訳 / "+fmt(done.start)+" / 翻訳 "+(d.ms/1000).toFixed(2)+"秒 / "+d.threads+"スレッド / 待ち "+((done.started-done.queued)/1000).toFixed(1)+"秒 / 原文との差 "+Math.max(0,audioEnd-done.end).toFixed(1)+"秒"+(skipped?" / 未翻訳 "+skipped+"件":"");
+         ts.textContent="日本語訳 / "+fmt(done.start)+" / 翻訳 "+(d.ms/1000).toFixed(2)+"秒 / "+(d.profile==="native"?"ネイティブ":d.threads+"スレッド")+" / 待ち "+((done.started-done.queued)/1000).toFixed(1)+"秒 / 原文との差 "+Math.max(0,audioEnd-done.end).toFixed(1)+"秒"+(skipped?" / 未翻訳 "+skipped+"件":"");
        }else if(d.type==="rejected"||d.type==="result"){
          jp.textContent="";caption.textContent=rawWindow.at(-1)?.text||done.text;mark(done.parts,"翻訳保留");
          ts.textContent="翻訳保留 / "+(d.reason||"空の結果")+" / "+fmt(done.start);
