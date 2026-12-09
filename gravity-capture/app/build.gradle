@@ -1,0 +1,6 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'local.chollima.gravity'
+    compileSdk 35
+    defaultConfig { applicationId 'local.chollima.gravity'; minSdk 29; targetSdk 34; versionCode 1; versionName '0.1' }
+}
