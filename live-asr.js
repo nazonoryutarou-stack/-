@@ -4,7 +4,7 @@ const by=id=>document.getElementById(id);
 const button=by("asrToggle"),language=by("asrLanguage"),engine=by("asrEngine"),status=by("asrStatus"),caption=by("asrCaption"),history=by("asrHistory"),mode=by("asrTranslate"),jp=by("asrJapanese"),ts=by("asrTranslationStatus"),topic=by("asrTopic"),digest=by("asrDigest");
 const fast=window.crossOriginIsolated===true;
 by("asrFastLink").textContent=fast?"通常モードへ":"高速翻訳モードへ";by("asrFastLink").href=fast?"/":"/?fast=1";
-let session=null,busy=false,after=0,source=null,polling=false,worker=null,job=null,buffer=[],pending=[],epoch=0,nextId=0,failed=false,skipped=0,flushTimer=null,rawWindow=[],translated=[],audioEnd=0,lastSeen=0;
+let session=null,busy=false,after=0,source=null,polling=false,worker=null,job=null,buffer=[],pending=[],epoch=0,nextId=0,failed=false,skipped=0,flushTimer=null,rawWindow=[],translated=[],audioEnd=0,lastSeen=0,asrMetrics="";
 // Overlay is independent of the browser's native video controls and survives screen fullscreen.
 const screen=by("screen"),video=by("video"),overlay=document.createElement("div"),overlayText=document.createElement("span"),overlayNote=document.createElement("small");
 overlay.id="asrScreenCaption";overlay.hidden=true;overlay.setAttribute("aria-hidden","true");
@@ -75,7 +75,7 @@ function updateDigest(){
  for(const x of translated){const d=document.createElement("div");d.textContent="["+fmt(x.start)+"] "+x.text;digest.append(d);}
 }
 function resetTranslation(){
- epoch++;clearTimeout(flushTimer);flushTimer=null;buffer=[];pending=[];failed=false;skipped=0;rawWindow=[];translated=[];audioEnd=0;lastSeen=0;jp.textContent="";ts.textContent="";updateTopic();updateDigest();
+ epoch++;clearTimeout(flushTimer);flushTimer=null;buffer=[];pending=[];failed=false;skipped=0;rawWindow=[];translated=[];audioEnd=0;lastSeen=0;asrMetrics="";jp.textContent="";ts.textContent="";updateTopic();updateDigest();
  if(worker&&job){worker.terminate();worker=null;}job=null;renderOverlay();
 }
 function mark(parts,label){for(const x of parts)x.el.textContent="["+fmt(x.start)+"] "+x.text+"（"+label+"）";}
@@ -173,6 +173,17 @@ async function poll(){
    const d=await request("/api/asr/status?id="+encodeURIComponent(id)+"&after="+after);if(session!==id)return;
    for(const r of d.rows){
      after=Math.max(after,r.seq);audioEnd=Math.max(audioEnd,r.audio_end||0);
+     if(Number.isFinite(r.queue_seconds)){
+       const lost=r.dropped_audio_seconds||0;
+       asrMetrics=" / ASR待ち "+r.queue_seconds.toFixed(2)+"秒 / 音声先読み "+(r.buffered_audio_seconds||0).toFixed(1)+"秒"+(lost?" / 認識欠落 "+lost.toFixed(1)+"秒":"");
+       if(r.segments?.length)asrMetrics+=" / 認識 "+(r.processing_seconds||0).toFixed(2)+"秒";
+     }
+     if(r.boundary==="overload"){
+       flush();
+       addHistory("["+fmt(r.audio_start)+"–"+fmt(r.audio_end)+"] 音声認識が追いつかず一部欠落");
+       jp.textContent="";caption.textContent="音声認識の遅延を回復中";
+       continue;
+     }
      for(const s of r.segments||[]){
        if(!s.text)continue;lastSeen=s.end;rawWindow.push({...s,boundary:r.boundary});
        if(mode.value!=="ja"||failed||!["ko","en","zh","ja"].includes(language.value)||!jp.textContent||!isCurrent(translated.at(-1)?.end??-Infinity,audioEnd)){caption.textContent=s.text;jp.textContent="";}
@@ -184,7 +195,7 @@ async function poll(){
    if(language.value==="ko")updateTopic();else topic.textContent="話題の用語検出は朝鮮語のみ";
    updateDigest();renderOverlay();
    if(d.rows.length&&audioEnd-lastSeen>=8&&!job&&!pending.length&&!buffer.length){jp.textContent="";caption.textContent="音声待機中";}
-   status.textContent=({starting:"準備中",running:"認識中",stopped:"停止",error:"エラー"}[d.state]||d.state)+" / "+(d.error||d.record);
+   status.textContent=({starting:"準備中",running:"認識中",stopped:"停止",error:"エラー"}[d.state]||d.state)+" / "+(d.error||d.record)+asrMetrics;
    if(d.state==="stopped"||d.state==="error"){session=null;source=null;resetTranslation();caption.textContent="字幕停止中";}
  }catch(e){status.textContent="通信エラー: "+e.message;if(/Unknown session/.test(e.message)){session=null;source=null;resetTranslation();}}
  finally{polling=false;refresh();}
